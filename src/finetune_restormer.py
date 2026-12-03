@@ -112,8 +112,8 @@ def main():
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, args.iters, eta_min=1e-6)
     scaler = torch.amp.GradScaler(enabled=device == "cuda")
 
-    best, best_it = validate(model, val_pairs), 0
-    print(f"validation PSNR before fine-tuning: {best:.2f} dB", flush=True)
+    print(f"validation PSNR before fine-tuning: {validate(model, val_pairs):.2f} dB", flush=True)
+    best, best_it = -np.inf, 0  # the first validation always saves a model, later ones only when better
     start = time.time()
     for it in range(1, args.iters + 1):
         x, y = make_batch(clean_images, film_pairs, args.batch, args.patch, rng)
