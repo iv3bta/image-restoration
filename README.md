@@ -80,14 +80,14 @@ Classic pipeline, each defect applied separately (mean PSNR in dB over 4 test im
 | Scratches (detected mask) | 17.25 | 28.26 | TELEA |
 | Missing regions | 28.25 | 40.47 | TELEA |
 
-Classic pipeline vs pretrained Restormer (first 20 BSD68 images, same damage for all methods, `src/compare.py`):
+Classic pipeline vs pretrained vs fine-tuned Restormer (first 20 BSD68 images, same damage for all methods, `src/compare.py`; PSNR in dB, SSIM in brackets):
 
-| Test set | Damaged | Classic pipeline | Pretrained Restormer |
-|---|---:|---:|---:|
-| Gaussian noise σ=25 | 20.49 dB | 25.17 dB | **29.71 dB** |
-| All four defects combined | 20.53 dB | **23.91 dB** | 22.68 dB |
+| Test set | Damaged | Classic pipeline | Pretrained Restormer | Fine-tuned Restormer |
+|---|---:|---:|---:|---:|
+| Gaussian noise σ=25 | 20.49 (0.399) | 25.17 (0.709) | **29.71 (0.850)** | 28.95 (0.832) |
+| All four defects combined | 20.53 (0.471) | 23.91 (0.660) | 22.68 (0.605) | **27.75 (0.809)** |
 
-The pretrained Restormer wins on noise but was trained only on noise, so it leaves scratches and missing regions; this is why it is fine-tuned on our damage (a 150-step CPU test already gives +0.9 dB, the full fine-tuning runs on a GPU in Google Colab).
+The pretrained Restormer wins on noise but was trained only on noise, so it leaves scratches and missing regions. After fine-tuning on our damage (5000 iterations, batch 4, 128×128 patches from 900 DIV2K images with random damage + 30 real film pairs, L1 loss, AdamW, T4 GPU in Google Colab, about 55 minutes), it is the best method on all 20 images with combined damage: +3.8 dB over the classic pipeline and +5.1 dB over the pretrained model, while losing only 0.8 dB on pure noise. Large missing regions are sometimes still left partly unrepaired.
 
 ## How to run
 
@@ -109,3 +109,5 @@ Fine-tuning on a free GPU: open [notebooks/finetune_colab.ipynb](notebooks/finet
 Screen recording (4:54) of the pretrained Restormer running on BSD68 images with Gaussian noise (PSNR before / after) and on real old photos: [docs/demo_restormer.mp4](docs/demo_restormer.mp4).
 
 Intermediate presentation (PDF): [docs/presentation.pdf](docs/presentation.pdf).
+
+Poster (A0, PDF): [docs/poster.pdf](docs/poster.pdf).
