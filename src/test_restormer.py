@@ -26,13 +26,27 @@ def load_model(weights):
 
 
 @torch.no_grad()
-def denoise(model, noisy):
+def run_model(model, noisy):
     # noisy: float image in [0, 1] (may go outside because noise is not clipped)
     x = torch.from_numpy(noisy).float()[None, None].to(next(model.parameters()).device)
     h, w = noisy.shape
     x = F.pad(x, (0, (8 - w % 8) % 8, 0, (8 - h % 8) % 8), "reflect")  # size must be a multiple of 8
     out = model(x)[0, 0, :h, :w].clamp(0, 1).cpu().numpy()
     return np.round(out * 255).astype(np.uint8)
+
+
+def denoise(model, noisy, tile=512, overlap=64):
+    # large images go through in overlapping tiles, so they fit in memory
+    h, w = noisy.shape
+    if h * w <= 2 * tile * tile:
+        return run_model(model, noisy)
+    out, step = np.zeros((h, w), np.uint8), tile - 2 * overlap
+    for y in range(0, h, step):
+        for x in range(0, w, step):
+            y0, x0 = max(y - overlap, 0), max(x - overlap, 0)
+            part = run_model(model, noisy[y0:min(y + step + overlap, h), x0:min(x + step + overlap, w)])
+            out[y:y + step, x:x + step] = part[y - y0:y - y0 + step, x - x0:x - x0 + step]
+    return out
 
 
 def main():

@@ -1,11 +1,13 @@
 """Compares classic pipeline vs pretrained Restormer vs fine-tuned Restormer on the same test images.
 
+Only the test part of each dataset is used (src/splits.py), never seen in training or validation.
 Test sets:
-  bsd68_mixed   BSD68 + a random mix of our damage (same kinds as in training, fixed seed per image)
-  bsd68_sigma25 BSD68 + Gaussian noise sigma=25 (the paper's setting: checks nothing was forgotten)
-  film_test     real damaged film scans not used in training, scored against the expert restoration
+  bsd68_mixed   BSD68 test + a random mix of our damage (same kinds as in training, fixed seed per image)
+  bsd68_sigma25 BSD68 test + Gaussian noise sigma=25 (the paper's setting: checks nothing was forgotten)
+  div2k_mixed   DIV2K test (half size) + a random mix of our damage
+  film_test     real damaged film scans of the test part, scored against the expert restoration
 
-Usage:  python src/compare.py [--limit 5] [--finetuned models/restormer_finetuned.pth]
+Usage:  python src/compare.py [--limit 20] [--finetuned models/restormer_finetuned.pth]
 """
 import argparse
 from pathlib import Path
@@ -14,6 +16,7 @@ import cv2
 import numpy as np
 from skimage.metrics import peak_signal_noise_ratio, structural_similarity
 
+import splits
 from finetune_restormer import load_gray, random_damage
 from restore import restore
 from test_restormer import denoise, load_model
@@ -21,8 +24,8 @@ from test_restormer import denoise, load_model
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_sets(limit, film_train):
-    bsd = sorted((ROOT / "data/BSD68").glob("*.png"))[:limit]
+def test_sets(limit):
+    bsd = splits.bsd68_files("test")[:limit]
     for i, f in enumerate(bsd):
         clean = load_gray(f)
         yield "bsd68_mixed", f.name, random_damage(clean, np.random.default_rng(1000 + i)), clean
@@ -31,10 +34,11 @@ def test_sets(limit, film_train):
         np.random.seed(0)
         noisy = clean / 255.0 + np.random.normal(0, 25 / 255.0, clean.shape)
         yield "bsd68_sigma25", f.name, noisy, clean
-    film = sorted((ROOT / "data/film_scans/damaged").glob("*.jpg"))[film_train:][:limit]
-    for f in film:
-        expert = load_gray(f.parent.parent / "restored" / f.name.replace(".jpg", "_restored.jpg"), 0.5)
-        yield "film_test", f.name, load_gray(f, 0.5), expert
+    for i, f in enumerate(splits.div2k_files("test")[:limit]):
+        clean = load_gray(f, 0.5)
+        yield "div2k_mixed", f.name, random_damage(clean, np.random.default_rng(3000 + i)), clean
+    for damaged, restored in splits.film_pairs("test")[:limit]:
+        yield "film_test", damaged.name, load_gray(damaged, 0.5), load_gray(restored, 0.5)
 
 
 def damaged_area_psnr(target, damaged, out):
@@ -54,7 +58,6 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--limit", type=int, default=1000, help="max images per test set")
     p.add_argument("--finetuned", default=ROOT / "models/restormer_finetuned.pth")
-    p.add_argument("--film-train", type=int, default=30, help="same split as in finetune_restormer.py")
     args = p.parse_args()
 
     models = {"pretrained Restormer": load_model(ROOT / "models/gaussian_gray_denoising_blind.pth")}
@@ -64,7 +67,7 @@ def main():
     scores = {}  # (test set, method) -> list of (psnr, ssim)
     examples = ROOT / "results/compare"
     examples.mkdir(parents=True, exist_ok=True)
-    for test_set, name, damaged, target in test_sets(args.limit, args.film_train):
+    for test_set, name, damaged, target in test_sets(args.limit):
         as_float = damaged if damaged.dtype != np.uint8 else damaged / 255.0
         outputs = {"damaged": to_uint8(damaged), "classic pipeline": restore(to_uint8(damaged))["4_deblurred"]}
         for label, model in models.items():

@@ -3,8 +3,10 @@
 Training pairs are made on the fly: a random crop of a clean image gets a random mix of
 noise, motion blur, scratches and missing regions; the model learns to give back the clean crop.
 Real pairs from the film scans (damaged -> expert restoration) are mixed in.
+Only the train part of each dataset is used (src/splits.py); every --val-every iterations the
+model is scored on the validation part and the best one is kept.
 
-Usage:  python src/finetune_restormer.py [--iters 20000] [--batch 4] [--patch 128]
+Usage:  python src/finetune_restormer.py [--iters 5000] [--batch 4] [--patch 128]
 """
 import argparse
 import time
@@ -13,9 +15,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 import torch
+from skimage.metrics import peak_signal_noise_ratio as psnr
 
 import damage
-from test_restormer import load_model
+import splits
+from test_restormer import denoise, load_model
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -60,33 +64,56 @@ def make_batch(clean_images, film_pairs, batch, patch, rng):
     return to_tensor(inputs), to_tensor(targets)
 
 
+def center_crop(images, size):
+    h, w = images[0].shape
+    y, x = max((h - size) // 2, 0), max((w - size) // 2, 0)
+    return [im[y:y + size, x:x + size] for im in images]
+
+
+def validation_set(size=256):
+    """Fixed (damaged, clean) centre crops of the validation part; damage seeded per image."""
+    pairs = []
+    for i, f in enumerate(splits.div2k_files("val") + splits.bsd68_files("val")):
+        clean = center_crop([load_gray(f, 0.5 if "DIV2K" in str(f) else 1.0)], size)[0]
+        pairs.append((random_damage(clean, np.random.default_rng(2000 + i)), clean))
+    for damaged, restored in splits.film_pairs("val"):
+        pairs.append(tuple(center_crop([load_gray(damaged, 0.5), load_gray(restored, 0.5)], 2 * size)))
+    return pairs
+
+
+def validate(model, pairs):
+    model.eval()
+    score = np.mean([psnr(clean, denoise(model, damaged / 255.0), data_range=255) for damaged, clean in pairs])
+    model.train()
+    return score
+
+
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--iters", type=int, default=20000)
+    p.add_argument("--iters", type=int, default=5000)
     p.add_argument("--batch", type=int, default=4)
     p.add_argument("--patch", type=int, default=128)
     p.add_argument("--lr", type=float, default=1e-4)
-    p.add_argument("--clean-dir", nargs="+", default=[ROOT / "data/DIV2K_train_HR", ROOT / "data/DIV2K_valid_HR"],
-                   help="folders with clean images (missing folders are skipped)")
-    p.add_argument("--film-train", type=int, default=30, help="film scans used for training (rest kept for testing)")
-    p.add_argument("--out", default=ROOT / "models/restormer_finetuned.pth")
+    p.add_argument("--val-every", type=int, default=500)
+    p.add_argument("--out", default=ROOT / "models/restormer_finetuned.pth", help="best model on the validation set")
     args = p.parse_args()
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     rng = np.random.default_rng(0)
     torch.manual_seed(0)
 
-    clean_images = [load_gray(f, 0.5) for d in args.clean_dir for f in sorted(Path(d).glob("*.png"))]
-    damaged_files = sorted((ROOT / "data/film_scans/damaged").glob("*.jpg"))[:args.film_train]
-    film_pairs = [[load_gray(f, 0.5), load_gray(f.parent.parent / "restored" / f.name.replace(".jpg", "_restored.jpg"), 0.5)]
-                  for f in damaged_files]
-    print(f"{len(clean_images)} clean images, {len(film_pairs)} film pairs, device {device}")
+    clean_images = [load_gray(f, 0.5) for f in splits.div2k_files("train")] + [load_gray(f) for f in splits.bsd68_files("train")]
+    film_pairs = [[load_gray(d, 0.5), load_gray(r, 0.5)] for d, r in splits.film_pairs("train")]
+    val_pairs = validation_set()
+    print(f"train: {len(clean_images)} clean images, {len(film_pairs)} film pairs | validation: {len(val_pairs)} crops | device {device}")
 
     model = load_model(ROOT / "models/gaussian_gray_denoising_blind.pth").to(device).train()
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, args.iters, eta_min=1e-6)
     scaler = torch.amp.GradScaler(enabled=device == "cuda")
 
+    best, best_it = validate(model, val_pairs), 0
+    print(f"validation PSNR before fine-tuning: {best:.2f} dB", flush=True)
     start = time.time()
     for it in range(1, args.iters + 1):
         x, y = make_batch(clean_images, film_pairs, args.batch, args.patch, rng)
@@ -101,8 +128,14 @@ def main():
 
         if it % 100 == 0 or it == args.iters:
             print(f"iter {it}/{args.iters}  loss {loss.item():.4f}  {(time.time() - start) / it:.2f} s/iter", flush=True)
-        if it % 1000 == 0 or it == args.iters:
-            torch.save({"params": model.state_dict()}, args.out)
+        if it % args.val_every == 0 or it == args.iters:
+            score = validate(model, val_pairs)
+            if score > best:
+                best, best_it = score, it
+                torch.save({"params": model.state_dict()}, args.out)
+            print(f"  validation PSNR {score:.2f} dB (best {best:.2f} dB at iter {best_it})", flush=True)
+
+    print(f"best model: iter {best_it}, validation PSNR {best:.2f} dB -> {args.out}")
 
 
 if __name__ == "__main__":

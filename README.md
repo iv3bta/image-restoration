@@ -94,12 +94,13 @@ The pretrained Restormer wins on noise but was trained only on noise, so it leav
 ```
 pip install -r requirements.txt          # plus PyTorch (see the comment in requirements.txt)
 python src/download_data.py              # BSD68, old photos, film scans, DIV2K (train set: 3.5 GB)
+python src/splits.py                     # fixed train / validation / test split (70 / 15 / 15) -> docs/data_splits.json
 python src/restore.py image.png --blur 9 # classic pipeline on one image, every step saved in results/restore/
 python src/evaluate.py                    # classic methods on each defect -> results/results.md
 python src/test_restormer.py             # pretrained Restormer on BSD68 sigma=25 (needs models/gaussian_gray_denoising_blind.pth)
 python src/run_restormer.py image.png --noise 25   # Restormer on one image
-python src/finetune_restormer.py         # fine-tuning on our damage (GPU recommended)
-python src/compare.py                    # classic vs pretrained vs fine-tuned -> results/compare.md
+python src/finetune_restormer.py         # fine-tuning on the train part, best model on the validation part (GPU recommended)
+python src/compare.py                    # classic vs pretrained vs fine-tuned on the test part -> results/compare.md
 ```
 
 Fine-tuning on a free GPU: open [notebooks/finetune_colab.ipynb](notebooks/finetune_colab.ipynb) in Google Colab, choose a T4 GPU and run all cells.
